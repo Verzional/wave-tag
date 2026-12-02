@@ -23,7 +23,8 @@ panns_data/
 *.aif
 *.aiff
 
-# Batch directories & staged data
+# Input & staged audio directories
+src/
 archive/
 raw_sources/
 STAGED_*/
