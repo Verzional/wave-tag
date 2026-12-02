@@ -11,7 +11,7 @@ from pathlib import Path
 
 from mutagen._file import File as MutagenFile  # type: ignore[import-private]
 
-AUDIO_EXTS = {".wav", ".mp3", ".flac", ".m4a", ".ogg", ".aac"}
+AUDIO_EXTS = {".wav", ".mp3", ".flac", ".ogg"}
 
 CATEGORY_MAP = {
     "ATM": ("AMB", "Ambience"),

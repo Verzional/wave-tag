@@ -12,7 +12,7 @@ import librosa
 import numpy as np
 from panns_inference import AudioTagging, labels
 
-AUDIO_EXTS = {".wav", ".mp3", ".flac", ".m4a", ".ogg", ".aac"}
+AUDIO_EXTS = {".wav", ".mp3", ".flac", ".ogg"}
 MAX_LONG_CHUNKS = 18  # Full 10s scan <=3m; 18 evenly spaced slices for longer recordings
 
 # 1. Verified Indonesian Scene & Folder Rules (most specific first)
