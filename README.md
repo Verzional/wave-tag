@@ -34,7 +34,7 @@ Automated audio library intake, neural acoustic tagging in Bahasa Indonesia, det
 - **WAV Health & MD5 Deduplication (`audit_and_stage.py`)**
   Scans `raw_sources/` (if present) or the target folder directly. Inspects audio headers via `mutagen` and runs deterministic 16-bit PCM checks for empty frames, unreadable headers, near-silence, and digital clipping (`>= 0 dBFS`). Detects internal duplicates and external duplicates against sibling `*/sound_library_final.csv` registers, while flagging opaque recorder names (`ZOOM*`, `REC*`), generic folders, and lossy `.mp3` assets.
 - **Adaptive PANNs Cnn14 Tagging & DSP Notes (`soundly_audio_tagger_id.py`)**
-  Analyzes `.wav`, `.mp3`, `.flac`, `.m4a`, `.ogg`, and `.aac` recordings using adaptive sliding windows (short clips <= 15s, full 10s scan <= 3m, and 18 evenly spaced 10s slices for longer recordings). Maps AudioSet predictions into clean Bahasa Indonesia Soundly titles (`Category, [Location], [Scene], [Events...]`), applies context-aware false-positive gating, and logs DSP/recording notes (`mic movement at start`, `wind blow`, `mic feedback`, `music`).
+  Analyzes `.wav`, `.mp3`, `.flac`, and `.ogg` recordings using adaptive sliding windows (short clips <= 15s, full 10s scan <= 3m, and 18 evenly spaced 10s slices for longer recordings). Maps AudioSet predictions into clean Bahasa Indonesia Soundly titles (`Category, [Location], [Scene], [Events...]`), applies context-aware false-positive gating, and logs DSP/recording notes (`mic movement at start`, `wind blow`, `mic feedback`, `music`).
 - **Instant `--retag` Probability Cache**
   Persists raw per-file predictions and peak timestamps in `.tagger_raw_v2.jsonl`. Re-running with `--retag` rebuilds `STAGED_SOUNDLY_ID/`, `soundly_register_id.csv`, and `sheet_export.csv` in seconds without re-running neural inference (`--fresh` forces a clean scan).
 - **Zero-Re-Encode BWF `bext` / RIFF `LIST-INFO` / ID3v2.3 Injection (`finalize_with_metadata.py`)**
@@ -48,14 +48,11 @@ Automated audio library intake, neural acoustic tagging in Bahasa Indonesia, det
 
 ### Prerequisites
 - Python 3.10+
-- `ffmpeg` (required by `librosa` / `audioread` for decoding `.mp3`, `.m4a`, `.ogg`, and `.aac` files)
-  - macOS: `brew install ffmpeg`
-  - Ubuntu/Debian: `sudo apt install ffmpeg`
 
 ### Installation
 
 ```bash
-git clone https://github.com/<your-username>/wave-tag.git && cd wave-tag
+git clone https://github.com/Verzional/wave-tag.git && cd wave-tag
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
