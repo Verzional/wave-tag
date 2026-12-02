@@ -1,0 +1,44 @@
+# Python & virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Model data, weights & tagger cache
+.panns_data/
+panns_data/
+*.pth
+.tagger_*.jsonl
+
+# Audio files
+*.wav
+*.WAV
+*.mp3
+*.MP3
+*.flac
+*.FLAC
+*.m4a
+*.ogg
+*.aac
+*.aif
+*.aiff
+
+# Batch directories & staged data
+archive/
+raw_sources/
+STAGED_*/
+batch_*/
+
+# Generated CSV / Markdown reports
+sound_library_register.csv
+soundly_register_id.csv
+sound_library_final.csv
+sheet_export.csv
+review_report.md
+
+# OS & editor files
+.DS_Store
+._*
+Thumbs.db
+.vscode/
+.idea/
