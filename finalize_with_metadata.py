@@ -123,15 +123,19 @@ def build_description_and_tags(
 
 def main() -> None:
     if len(sys.argv) < 2:
-        print("Usage: python3 finalize_with_metadata.py <batch_dir>")
+        print("Usage: python3 finalize_with_metadata.py <target_dir>")
         sys.exit(1)
 
-    batch_dir = Path(sys.argv[1]).resolve()
-    staged_dir = batch_dir / "STAGED_SOUNDLY_ID"
-    tech_csv = batch_dir / "sound_library_register.csv"
-    soundly_csv = batch_dir / "soundly_register_id.csv"
-    final_csv = batch_dir / "sound_library_final.csv"
-    final_md = batch_dir / "review_report.md"
+    target_dir = Path(sys.argv[1]).resolve()
+    if not target_dir.is_dir():
+        print(f"Error: directory not found: {target_dir}")
+        sys.exit(1)
+
+    staged_dir = target_dir / "STAGED_SOUNDLY_ID"
+    tech_csv = target_dir / "sound_library_register.csv"
+    soundly_csv = target_dir / "soundly_register_id.csv"
+    final_csv = target_dir / "sound_library_final.csv"
+    final_md = target_dir / "review_report.md"
 
     with tech_csv.open("r", encoding="utf-8") as f:
         tech_rows = {r["Asset_ID"]: r for r in csv.DictReader(f)}
@@ -186,7 +190,7 @@ def main() -> None:
 
         merged_rows.append({
             "Asset_ID": aid,
-            "Batch": t["Batch"],
+            "Library": t.get("Library") or t.get("Batch") or target_dir.name,
             "Original_Folder": t["Original_Folder"],
             "Original_Filename": t["Original_Filename"],
             "Proposed_Filename_Soundly_ID": proposed_name,
@@ -206,6 +210,10 @@ def main() -> None:
             "Flag_Reason": "; ".join(reasons) if reasons else "None",
         })
 
+    if not merged_rows:
+        print("No assets found to finalize.")
+        return
+
     with final_csv.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=merged_rows[0].keys())
         writer.writeheader()
@@ -219,29 +227,30 @@ def main() -> None:
     sr_counts = Counter(r["Sample_Rate_Hz"] for r in merged_rows)
     flagged = [r for r in merged_rows if r["Review_Status"] == "NEEDS_REVIEW"]
     ready = total_files - len(flagged)
-    cross_dupes = sum(1 for r in merged_rows if "CROSS-BATCH DUPLICATE" in r["Flag_Reason"])
-    intra_dupes = sum(1 for r in merged_rows if "INTRA-BATCH DUPLICATE" in r["Flag_Reason"])
+    external_dupes = sum(1 for r in merged_rows if "EXTERNAL DUPLICATE" in r["Flag_Reason"] or "CROSS-BATCH DUPLICATE" in r["Flag_Reason"])
+    internal_dupes = sum(1 for r in merged_rows if "DUPLICATE (MD5)" in r["Flag_Reason"] and "EXTERNAL DUPLICATE" not in r["Flag_Reason"] and "CROSS-BATCH DUPLICATE" not in r["Flag_Reason"])
 
     cat_summary = ", ".join(f"{k}: {v}" for k, v in cat_counts.most_common())
     fmt_summary = ", ".join(f"{k}: {v}" for k, v in fmt_counts.most_common())
     sr_summary = ", ".join(f"{k} Hz: {v}" for k, v in sr_counts.most_common(5))
+    source_label = "raw_sources/" if (target_dir / "raw_sources").is_dir() else f"{target_dir.name}/"
 
     lines = [
-        f"# WaveTag Audio Library Review Report ({batch_dir.name})",
+        f"# WaveTag Audio Library Review Report ({target_dir.name})",
         "",
-        "## 1. Batch Summary",
+        "## 1. Library Summary",
         f"- **Total Assets Audited:** {total_files} audio files (total duration {total_sec // 60}m {total_sec % 60}s / {total_mb:,.2f} MB).",
         f"- **Category Distribution:** {cat_summary}.",
         f"- **Format & Sample Rate Distribution:** {fmt_summary} | Top sample rates: {sr_summary}.",
         f"- **Internal Metadata Injection:** {embedded_ok}/{total_files} staged files updated (BWF `bext` + RIFF `INFO` for `.wav`, ID3v2.3 for `.mp3`; failed: {embed_errors}).",
         f"- **Ready Status (READY):** {ready} files.",
         f"- **Manual Review Required (NEEDS_REVIEW):** {len(flagged)} files.",
-        f"- **MD5 Duplicate Detection:** {intra_dupes} intra-batch duplicates, {cross_dupes} cross-batch duplicates (present in prior batches).",
-        "- **Source File Protection:** All source files in `raw_sources/` remain untouched; renamed and metadata-embedded copies are stored in `STAGED_SOUNDLY_ID/`.",
+        f"- **MD5 Duplicate Detection:** {internal_dupes} internal duplicates, {external_dupes} external duplicates (matching sibling libraries).",
+        f"- **Source File Protection:** All source files in `{source_label}` remain untouched; renamed and metadata-embedded copies are stored in `STAGED_SOUNDLY_ID/`.",
         "",
         "## 2. Manual Review Notes",
-        f"- **Cross-Batch & Intra-Batch Duplicates:** Found {cross_dupes} files matching prior batches (MD5) and {intra_dupes} internal duplicates. Confirm removal of duplicate copies in the final library.",
-        f"- **Mixed Formats (.mp3 vs .wav):** Found {fmt_counts.get('MP3', 0)} `.mp3` files in this batch. Confirm whether to retain, convert, or separate lossy assets.",
+        f"- **External & Internal Duplicates:** Found {external_dupes} files matching sibling libraries (MD5) and {internal_dupes} internal duplicates. Confirm removal of duplicate copies in the final library.",
+        f"- **Mixed Formats (.mp3 vs .wav):** Found {fmt_counts.get('MP3', 0)} `.mp3` files in this library. Confirm whether to retain, convert, or separate lossy assets.",
         "- **Generic Folders & Unclear Filenames:** Assets in generic folders or named `ZOOM*` / `FOLDER*` are flagged `NEEDS_REVIEW` for manual confirmation without guessing.",
         "",
         "### Flagged Assets",

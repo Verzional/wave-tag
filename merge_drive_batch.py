@@ -27,17 +27,26 @@ def md5_file(path: Path) -> str:
     return h.hexdigest()
 
 
+GENERATED_FILES = {
+    "sound_library_register.csv",
+    "soundly_register_id.csv",
+    "sound_library_final.csv",
+    "sheet_export.csv",
+    "review_report.md",
+}
+
+
 def main() -> None:
     if len(sys.argv) < 2:
-        print("Usage: python3 merge_drive_batch.py <batch_dir> [--dry-run]")
+        print("Usage: python3 merge_drive_batch.py <target_dir> [--dry-run]")
         sys.exit(1)
 
-    batch_dir = Path(sys.argv[1]).resolve()
+    target_dir = Path(sys.argv[1]).resolve()
     dry_run = "--dry-run" in sys.argv[2:]
-    raw_dir = batch_dir / "raw_sources"
+    raw_dir = target_dir / "raw_sources"
 
-    if not batch_dir.is_dir():
-        print(f"Error: directory not found: {batch_dir}")
+    if not target_dir.is_dir():
+        print(f"Error: directory not found: {target_dir}")
         sys.exit(1)
 
     if not dry_run:
@@ -48,11 +57,46 @@ def main() -> None:
     renamed_collisions = 0
     skipped_junk = 0
 
-    for entry in sorted(batch_dir.iterdir()):
+    def move_into_raw(src_file: Path, rel_path: Path) -> None:
+        nonlocal moved, skipped_dupes, renamed_collisions
+        clean_parts = [sanitize_segment(p) for p in rel_path.parts[:-1]]
+        clean_name = sanitize_segment(src_file.stem) + src_file.suffix.lower()
+        dest = raw_dir.joinpath(*clean_parts, clean_name)
+
+        if dest.exists():
+            if md5_file(src_file) == md5_file(dest):
+                skipped_dupes += 1
+                if not dry_run:
+                    src_file.unlink()
+                return
+            counter = 2
+            while True:
+                alt = dest.with_name(f"{dest.stem}_dup{counter:02d}{dest.suffix}")
+                if not alt.exists():
+                    dest = alt
+                    break
+                counter += 1
+            renamed_collisions += 1
+
+        if not dry_run:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(src_file), str(dest))
+        moved += 1
+
+    for entry in sorted(target_dir.iterdir()):
         if entry.name.startswith("."):
             skipped_junk += 1
             continue
-        if entry.name in {"raw_sources", "STAGED_SOUNDLY_ID", "STAGED_OUTPUT"} or not entry.is_dir():
+        if entry.name in {"raw_sources", "STAGED_SOUNDLY_ID", "STAGED_OUTPUT"}:
+            continue
+
+        if entry.is_file():
+            if entry.name in GENERATED_FILES:
+                continue
+            move_into_raw(entry, Path(entry.name))
+            continue
+
+        if not entry.is_dir():
             continue
 
         is_drive_chunk = bool(DRIVE_PREFIX_RE.match(entry.name))
@@ -64,30 +108,8 @@ def main() -> None:
                 skipped_junk += 1
                 continue
 
-            rel_path = src_file.relative_to(entry) if is_drive_chunk else src_file.relative_to(batch_dir)
-            clean_parts = [sanitize_segment(p) for p in rel_path.parts[:-1]]
-            clean_name = sanitize_segment(src_file.stem) + src_file.suffix.lower()
-            dest = raw_dir.joinpath(*clean_parts, clean_name)
-
-            if dest.exists():
-                if md5_file(src_file) == md5_file(dest):
-                    skipped_dupes += 1
-                    if not dry_run:
-                        src_file.unlink()
-                    continue
-                counter = 2
-                while True:
-                    alt = dest.with_name(f"{dest.stem}_dup{counter:02d}{dest.suffix}")
-                    if not alt.exists():
-                        dest = alt
-                        break
-                    counter += 1
-                renamed_collisions += 1
-
-            if not dry_run:
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(src_file), str(dest))
-            moved += 1
+            rel_path = src_file.relative_to(entry) if is_drive_chunk else src_file.relative_to(target_dir)
+            move_into_raw(src_file, rel_path)
 
         if not dry_run:
             for hidden in entry.rglob(".*"):

@@ -64,23 +64,37 @@ def get_md5(filepath: Path) -> str:
     return h.hexdigest()
 
 
-def load_prior_batch_md5s(current_batch_dir: Path) -> dict[str, str]:
-    """Load MD5 hashes from earlier batches inside archive/ to catch cross-batch duplicates."""
+EXCLUDED_DIRS = {"STAGED_SOUNDLY_ID", "STAGED_OUTPUT", "__pycache__"}
+
+
+def resolve_source_root(target_dir: Path) -> Path:
+    """Use raw_sources/ if present, otherwise scan target_dir directly."""
+    raw_root = target_dir / "raw_sources"
+    return raw_root if raw_root.is_dir() else target_dir
+
+
+def is_ignored_path(path: Path, root: Path) -> bool:
+    rel_parts = path.relative_to(root).parts
+    return any(p.startswith(".") or p in EXCLUDED_DIRS for p in rel_parts)
+
+
+def load_prior_library_md5s(current_dir: Path) -> dict[str, str]:
+    """Load MD5 hashes from sibling sound_library_final.csv registers to catch external duplicates."""
     prior: dict[str, str] = {}
-    archive_root = current_batch_dir.parent
-    if not archive_root.is_dir():
+    parent_root = current_dir.parent
+    if not parent_root.is_dir():
         return prior
-    for reg in sorted(archive_root.glob("*/sound_library_final.csv")):
-        if reg.parent.resolve() == current_batch_dir.resolve():
+    for reg in sorted(parent_root.glob("*/sound_library_final.csv")):
+        if reg.parent.resolve() == current_dir.resolve():
             continue
-        batch_label = reg.parent.name
+        lib_label = reg.parent.name
         try:
             with reg.open("r", encoding="utf-8") as f:
                 for row in csv.DictReader(f):
                     h = row.get("MD5_Hash", "").strip()
                     if h and h not in prior:
                         prior[h] = (
-                            f"{batch_label}/{row.get('Original_Folder', '')}/{row.get('Original_Filename', '')}"
+                            f"{lib_label}/{row.get('Original_Folder', '')}/{row.get('Original_Filename', '')}"
                         )
         except Exception:
             pass
@@ -146,8 +160,8 @@ def infer_category(rel_parts: tuple[str, ...], stem: str) -> tuple[str, str]:
     return "AMB", "Ambience"
 
 
-def inspect_audio(filepath: Path, raw_root: Path, batch_name: str) -> dict:
-    rel_dir = filepath.parent.relative_to(raw_root)
+def inspect_audio(filepath: Path, source_root: Path, library_name: str) -> dict:
+    rel_dir = filepath.parent.relative_to(source_root)
     rel_parts = rel_dir.parts
     cat_code, cat_label = infer_category(rel_parts, filepath.stem)
 
@@ -187,7 +201,7 @@ def inspect_audio(filepath: Path, raw_root: Path, batch_name: str) -> dict:
     flags.extend(analyze_wav_health(filepath))
 
     return {
-        "batch": batch_name,
+        "library": library_name,
         "orig_rel_dir": "." if str(rel_dir) == "." else str(rel_dir),
         "orig_name": filepath.name,
         "cat_code": cat_code,
@@ -204,45 +218,45 @@ def inspect_audio(filepath: Path, raw_root: Path, batch_name: str) -> dict:
 
 def main() -> None:
     if len(sys.argv) < 2:
-        print("Usage: python3 audit_and_stage.py <batch_dir>")
+        print("Usage: python3 audit_and_stage.py <target_dir>")
         sys.exit(1)
 
-    batch_dir = Path(sys.argv[1]).resolve()
-    raw_root = batch_dir / "raw_sources"
-    if not raw_root.is_dir():
-        print(f"Error: {raw_root} not found. Run merge_drive_batch.py first.")
+    target_dir = Path(sys.argv[1]).resolve()
+    if not target_dir.is_dir():
+        print(f"Error: directory not found: {target_dir}")
         sys.exit(1)
 
-    register_csv = batch_dir / "sound_library_register.csv"
-    prior_md5s = load_prior_batch_md5s(batch_dir)
+    source_root = resolve_source_root(target_dir)
+    register_csv = target_dir / "sound_library_register.csv"
+    prior_md5s = load_prior_library_md5s(target_dir)
 
-    all_files = sorted(f for f in raw_root.rglob("*") if f.is_file())
+    all_files = sorted(f for f in source_root.rglob("*") if f.is_file())
     junk_count = sum(1 for f in all_files if f.name.startswith("."))
     audio_files = [
         f
         for f in all_files
-        if not f.name.startswith(".") and f.suffix.lower() in AUDIO_EXTS
+        if not is_ignored_path(f, source_root) and f.suffix.lower() in AUDIO_EXTS
     ]
 
     print(
-        f"Auditing {len(audio_files)} audio files in {raw_root} (audit-only, zero duplicate copies)..."
+        f"Auditing {len(audio_files)} audio files in {source_root} (audit-only, zero duplicate copies)..."
     )
-    records = [inspect_audio(f, raw_root, batch_dir.name) for f in audio_files]
+    records = [inspect_audio(f, source_root, target_dir.name) for f in audio_files]
 
     md5_seen: dict[str, str] = {}
-    intra_dupes = 0
-    cross_dupes = 0
+    internal_dupes = 0
+    external_dupes = 0
 
     for idx, rec in enumerate(records, start=1):
         rec["asset_id"] = f"SND-{idx:04d}"
         h = rec["md5"]
 
         if h in prior_md5s:
-            rec["flags"].append(f"CROSS-BATCH DUPLICATE (MD5) matching {prior_md5s[h]}")
-            cross_dupes += 1
+            rec["flags"].append(f"EXTERNAL DUPLICATE (MD5) matching {prior_md5s[h]}")
+            external_dupes += 1
         elif h in md5_seen:
-            rec["flags"].append(f"INTRA-BATCH DUPLICATE (MD5) matching {md5_seen[h]}")
-            intra_dupes += 1
+            rec["flags"].append(f"DUPLICATE (MD5) matching {md5_seen[h]}")
+            internal_dupes += 1
         else:
             md5_seen[h] = f"{rec['orig_rel_dir']}/{rec['orig_name']}"
 
@@ -250,7 +264,7 @@ def main() -> None:
 
     fieldnames = [
         "Asset_ID",
-        "Batch",
+        "Library",
         "Original_Folder",
         "Original_Filename",
         "Category_Code",
@@ -271,7 +285,7 @@ def main() -> None:
             writer.writerow(
                 {
                     "Asset_ID": r["asset_id"],
-                    "Batch": r["batch"],
+                    "Library": r["library"],
                     "Original_Folder": r["orig_rel_dir"],
                     "Original_Filename": r["orig_name"],
                     "Category_Code": r["cat_code"],
@@ -295,7 +309,7 @@ def main() -> None:
         f"  Total: {len(records)} files ({total_sec // 60}m {total_sec % 60}s / {total_mb:.1f} MB) | "
         f"Skipped hidden: {junk_count}\n"
         f"  READY: {len(records) - flagged} | NEEDS_REVIEW: {flagged} | "
-        f"Intra-batch dupes: {intra_dupes} | Cross-batch dupes: {cross_dupes}"
+        f"Internal dupes: {internal_dupes} | External dupes: {external_dupes}"
     )
 
 

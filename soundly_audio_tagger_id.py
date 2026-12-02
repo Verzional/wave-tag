@@ -747,24 +747,38 @@ def sanitize_filename(name: str) -> str:
     return s[:180]
 
 
+EXCLUDED_DIRS = {"STAGED_SOUNDLY_ID", "STAGED_OUTPUT", "__pycache__"}
+
+
+def resolve_source_root(target_dir: Path) -> Path:
+    """Use raw_sources/ if present, otherwise scan target_dir directly."""
+    raw_root = target_dir / "raw_sources"
+    return raw_root if raw_root.is_dir() else target_dir
+
+
+def is_ignored_path(path: Path, root: Path) -> bool:
+    rel_parts = path.relative_to(root).parts
+    return any(p.startswith(".") or p in EXCLUDED_DIRS for p in rel_parts)
+
+
 def main() -> None:
     if len(sys.argv) < 2:
-        print("Usage: python3 soundly_audio_tagger_id.py <batch_dir> [--fresh | --retag]")
+        print("Usage: python3 soundly_audio_tagger_id.py <target_dir> [--fresh | --retag]")
         sys.exit(1)
 
-    batch_dir = Path(sys.argv[1]).resolve()
+    target_dir = Path(sys.argv[1]).resolve()
+    if not target_dir.is_dir():
+        print(f"Error: directory not found: {target_dir}")
+        sys.exit(1)
+
     fresh = "--fresh" in sys.argv[2:]
     retag_only = "--retag" in sys.argv[2:]
 
-    raw_root = batch_dir / "raw_sources"
-    staged_dir = batch_dir / "STAGED_SOUNDLY_ID"
-    register_csv = batch_dir / "soundly_register_id.csv"
-    sheet_csv = batch_dir / "sheet_export.csv"
-    cache_jsonl = batch_dir / ".tagger_raw_v2.jsonl"
-
-    if not raw_root.is_dir():
-        print(f"Error: {raw_root} not found.")
-        sys.exit(1)
+    source_root = resolve_source_root(target_dir)
+    staged_dir = target_dir / "STAGED_SOUNDLY_ID"
+    register_csv = target_dir / "soundly_register_id.csv"
+    sheet_csv = target_dir / "sheet_export.csv"
+    cache_jsonl = target_dir / ".tagger_raw_v2.jsonl"
 
     if fresh and cache_jsonl.exists():
         cache_jsonl.unlink()
@@ -778,11 +792,11 @@ def main() -> None:
                     cached[rec["rel_path"]] = rec
 
     files = sorted(
-        f for f in raw_root.rglob("*")
-        if f.is_file() and not f.name.startswith(".") and f.suffix.lower() in AUDIO_EXTS
+        f for f in source_root.rglob("*")
+        if f.is_file() and not is_ignored_path(f, source_root) and f.suffix.lower() in AUDIO_EXTS
     )
     total = len(files)
-    missing = [f for f in files if str(f.relative_to(raw_root)) not in cached]
+    missing = [f for f in files if str(f.relative_to(source_root)) not in cached]
 
     if missing and not retag_only:
         print(f"Found {total} audio files ({len(cached)} cached, {len(missing)} to scan). Loading PANNs...")
@@ -792,7 +806,7 @@ def main() -> None:
 
         with cache_jsonl.open("a", encoding="utf-8") as cf:
             for i, f in enumerate(files, start=1):
-                rel_key = str(f.relative_to(raw_root))
+                rel_key = str(f.relative_to(source_root))
                 if rel_key in cached:
                     continue
 
@@ -810,7 +824,7 @@ def main() -> None:
                 elapsed = time.time() - start_time
                 remaining = len(missing) - processed_now
                 eta_min = (elapsed / processed_now) * remaining / 60.0 if processed_now else 0.0
-                cat, comb, _, _, notes_str, _ = build_tags_and_notes(f, raw_root, entry)
+                cat, comb, _, _, notes_str, _ = build_tags_and_notes(f, source_root, entry)
                 preview = ", ".join([cat] + comb)
                 print(f"[{i}/{total}] (ETA {eta_min:.1f}m) {rel_key}\n   -> {preview}  | Notes: {notes_str}")
     else:
@@ -825,22 +839,22 @@ def main() -> None:
     seen_names: dict[tuple[str, str], int] = {}
 
     for idx, f in enumerate(files, start=1):
-        rel_key = str(f.relative_to(raw_root))
+        rel_key = str(f.relative_to(source_root))
         rec = cached.get(rel_key, {"duration": 0.0, "top_probs": {}, "dsp_notes": [], "error": "not cached"})
         category, combined_tags, audit_log, detected_events, notes_str, flagged_extra = build_tags_and_notes(
-            f, raw_root, rec
+            f, source_root, rec
         )
 
         base_title = sanitize_filename(", ".join([category] + combined_tags))
         ext = f.suffix.lower()
-        rel_dir_str = str(f.parent.relative_to(raw_root))
+        rel_dir_str = str(f.parent.relative_to(source_root))
 
         name_key = (rel_dir_str.lower(), f"{base_title.lower()}{ext}")
         seen_names[name_key] = seen_names.get(name_key, 0) + 1
         final_title = f"{base_title} {seen_names[name_key]:02d}" if seen_names[name_key] > 1 else base_title
         proposed_filename = f"{final_title}{ext}"
 
-        dest_dir = staged_dir / f.parent.relative_to(raw_root)
+        dest_dir = staged_dir / f.parent.relative_to(source_root)
         dest_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy2(f, dest_dir / proposed_filename)
 

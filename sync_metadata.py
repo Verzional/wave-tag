@@ -156,7 +156,8 @@ def main() -> None:
 
     count = 0
     for f in sorted(target_dir.rglob("*")):
-        if not f.is_file() or f.name.startswith("."):
+        rel_parts = f.relative_to(target_dir).parts
+        if not f.is_file() or any(p.startswith(".") for p in rel_parts):
             continue
         ext = f.suffix.lower()
         if ext not in {".wav", ".mp3"}:
