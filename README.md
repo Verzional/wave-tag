@@ -10,10 +10,10 @@ Automated audio library intake, neural acoustic tagging in Bahasa Indonesia, det
   Google Drive / Split Archives
                │
                ▼
-  [1] merge_drive_batch.py        ──► Consolidates chunks, sanitizes Unicode/SMB paths, MD5-dedups
+  [1] merge_drive_batch.py        ──► (Optional) Consolidates chunks & loose files, sanitizes paths, MD5-dedups
                │                      └─► raw_sources/ (untouched originals)
                ▼
-  [2] audit_and_stage.py          ──► PCM WAV health audit + intra/cross-batch MD5 deduplication
+  [2] audit_and_stage.py          ──► PCM WAV health audit + internal/external MD5 deduplication
                │                      └─► sound_library_register.csv
                ▼
   [3] soundly_audio_tagger_id.py  ──► Adaptive PANNs Cnn14 tagging (ID) + DSP notes + .jsonl cache
@@ -29,10 +29,10 @@ Automated audio library intake, neural acoustic tagging in Bahasa Indonesia, det
 
 ## Key Features
 
-- **Split-Archive Merge & Unicode Sanitization (`merge_drive_batch.py`)**
-  Flattens `drive-download-*` split archive folders into `raw_sources/`, strips hidden junk files, normalizes macOS/SMB Private-Use-Area characters (`U+F022`, `U+F028`, `U+F029`) and Windows-illegal characters, deduplicates identical MD5 files across split zips, and suffixes colliding names with `_dupXX`. Supports `--dry-run`.
-- **WAV Health & Cross-Batch MD5 Deduplication (`audit_and_stage.py`)**
-  Inspects audio headers via `mutagen` and runs deterministic 16-bit PCM checks for empty frames, unreadable headers, near-silence, and digital clipping (`>= 0 dBFS`). Detects intra-batch duplicates and cross-batch duplicates against prior `*/sound_library_final.csv` registers, while flagging opaque recorder names (`ZOOM*`, `REC*`), generic folders, and lossy `.mp3` assets.
+- **Split-Archive Merge & Unicode Sanitization (`merge_drive_batch.py`, optional)**
+  Consolidates `drive-download-*` split archive folders, nested directories, and loose files into `raw_sources/`, strips hidden junk files, normalizes macOS/SMB Private-Use-Area characters (`U+F022`, `U+F028`, `U+F029`) and Windows-illegal characters, deduplicates identical MD5 files, and suffixes colliding names with `_dupXX`. Supports `--dry-run`. If you already have clean folders or loose audio files (e.g., in `src/`), you can skip this step and run `audit_and_stage.py` directly.
+- **WAV Health & MD5 Deduplication (`audit_and_stage.py`)**
+  Scans `raw_sources/` (if present) or the target folder directly. Inspects audio headers via `mutagen` and runs deterministic 16-bit PCM checks for empty frames, unreadable headers, near-silence, and digital clipping (`>= 0 dBFS`). Detects internal duplicates and external duplicates against sibling `*/sound_library_final.csv` registers, while flagging opaque recorder names (`ZOOM*`, `REC*`), generic folders, and lossy `.mp3` assets.
 - **Adaptive PANNs Cnn14 Tagging & DSP Notes (`soundly_audio_tagger_id.py`)**
   Analyzes `.wav`, `.mp3`, `.flac`, `.m4a`, `.ogg`, and `.aac` recordings using adaptive sliding windows (short clips <= 15s, full 10s scan <= 3m, and 18 evenly spaced 10s slices for longer recordings). Maps AudioSet predictions into clean Bahasa Indonesia Soundly titles (`Category, [Location], [Scene], [Events...]`), applies context-aware false-positive gating, and logs DSP/recording notes (`mic movement at start`, `wind blow`, `mic feedback`, `music`).
 - **Instant `--retag` Probability Cache**
@@ -67,29 +67,29 @@ pip install -r requirements.txt
 
 ## CLI Usage
 
-Assume your batch folder is `batch_01/` containing extracted folders or `drive-download-*` directories:
+Point the pipeline at any folder containing your audio files or subfolders (for example `src/` or `/path/to/sounds`):
 
 ```bash
-# 1. Preview archive consolidation without moving files
-python3 merge_drive_batch.py batch_01 --dry-run
+# 1. Optional: preview consolidation into src/raw_sources/ without moving files
+python3 merge_drive_batch.py src --dry-run
 
-# 1b. Consolidate split archives into batch_01/raw_sources/
-python3 merge_drive_batch.py batch_01
+# 1b. Optional: consolidate split archives / loose files into src/raw_sources/
+python3 merge_drive_batch.py src
 
-# 2. Audit technical specs, PCM WAV health, and cross-batch MD5 duplicates
-python3 audit_and_stage.py batch_01
+# 2. Audit technical specs, PCM WAV health, and MD5 duplicates
+python3 audit_and_stage.py src
 
-# 3. Run PANNs acoustic tagging & stage renamed copies into batch_01/STAGED_SOUNDLY_ID/
-python3 soundly_audio_tagger_id.py batch_01
+# 3. Run PANNs acoustic tagging & stage renamed copies into src/STAGED_SOUNDLY_ID/
+python3 soundly_audio_tagger_id.py src
 
 # 3b. Re-generate staged names & CSVs instantly from .tagger_raw_v2.jsonl (or use --fresh to rescan)
-python3 soundly_audio_tagger_id.py batch_01 --retag
+python3 soundly_audio_tagger_id.py src --retag
 
 # 4. Inject lossless BWF/RIFF/ID3 metadata and generate final register + review report
-python3 finalize_with_metadata.py batch_01
+python3 finalize_with_metadata.py src
 
 # 5. Optional: re-sync internal metadata after manual filename edits in any folder
-python3 sync_metadata.py batch_01/STAGED_SOUNDLY_ID
+python3 sync_metadata.py src/STAGED_SOUNDLY_ID
 ```
 
 ---
@@ -98,8 +98,8 @@ python3 sync_metadata.py batch_01/STAGED_SOUNDLY_ID
 
 | Artifact | Produced By | Purpose |
 | :--- | :--- | :--- |
-| `raw_sources/` | `merge_drive_batch.py` | Consolidated, Unicode-sanitized source audio files (never modified after intake). |
+| `raw_sources/` | `merge_drive_batch.py` | Optional consolidated, Unicode-sanitized source audio directory. |
 | `STAGED_SOUNDLY_ID/` | `soundly_audio_tagger_id.py` | Renamed Soundly-ready copies with embedded BWF/RIFF/ID3 metadata after finalization. |
 | `sheet_export.csv` | `soundly_audio_tagger_id.py` | Clean 3-column spreadsheet export (`File Name`, `Renamed Files`, `Notes`). |
 | `sound_library_final.csv` | `finalize_with_metadata.py` | Master asset register merging technical specs, MD5 hashes, Indonesian tags, and review flags. |
-| `review_report.md` | `finalize_with_metadata.py` | Batch summary and Markdown table of `NEEDS_REVIEW` assets for manual verification. |
+| `review_report.md` | `finalize_with_metadata.py` | Library summary and Markdown table of `NEEDS_REVIEW` assets for manual verification. |
